@@ -29,6 +29,9 @@ import { RootStackParamList } from '../../navigation/types';
 import { Colors } from '../../theme/colors';
 import { useApp } from '../../context/AppContext';
 import { CircularProgress } from '../../components/common/CircularProgress';
+import { VipUpgradeBanner } from '../../components/profile/VipUpgradeBanner';
+
+const VIP_BADGE_IMG = require('../../../assets/vip/vip_badge.png');
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const MISSION_CARD_WIDTH = SCREEN_WIDTH - 32;
@@ -36,6 +39,27 @@ const MISSION_CARD_WIDTH = SCREEN_WIDTH - 32;
 export const ProfileScreen: React.FC = () => {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { user, mission, history, updateUser, logout } = useApp();
+  const [vipModalVisible, setVipModalVisible] = useState(false);
+  const isPremium = Boolean(user.isPremium);
+
+  const handleCancelVip = () => {
+    Alert.alert(
+      'ยืนยันการยกเลิกสมาชิก',
+      'คุณต้องการยกเลิกสมาชิก PlanKO VIP และกลับไปใช้แพ็กเกจ Standard Member ใช่หรือไม่?',
+      [
+        { text: 'ไม่ยกเลิก', style: 'cancel' },
+        {
+          text: 'ยืนยันการยกเลิก',
+          style: 'destructive',
+          onPress: () => {
+            updateUser({ isPremium: false });
+            setVipModalVisible(false);
+            Alert.alert('ยกเลิกสมาชิกแล้ว', 'บัญชีของคุณกลับเป็น Standard Member เรียบร้อยแล้ว');
+          },
+        },
+      ]
+    );
+  };
 
   const missionProgress =
     mission && mission.target > 0 ? mission.current / mission.target : 0.0;
@@ -166,7 +190,7 @@ export const ProfileScreen: React.FC = () => {
         showsVerticalScrollIndicator={false}
       >
         {/* 2. User Info Card */}
-        <View style={styles.userHeaderCard}>
+        <View style={[styles.userHeaderCard, isPremium && styles.userHeaderCardPremium]}>
           {/* Avatar with Camera Badge */}
           <View style={styles.avatarWrapper}>
             <TouchableOpacity
@@ -193,12 +217,33 @@ export const ProfileScreen: React.FC = () => {
           <View style={styles.userInfoCol}>
             <Text style={styles.userName}>{user.name}</Text>
             <Text style={styles.userEmail}>{user.email}</Text>
-            <View style={styles.memberBadge}>
-              <Ionicons name="bookmark-outline" size={12} color="#0284C7" style={{ marginRight: 4 }} />
-              <Text style={styles.memberBadgeText}>Standard Member</Text>
-            </View>
+            <TouchableOpacity
+              style={[styles.memberBadge, isPremium && styles.premiumBadge]}
+              activeOpacity={0.75}
+              onPress={() => setVipModalVisible(true)}
+            >
+              {isPremium ? (
+                <MaterialCommunityIcons name="crown" size={13} color="#D97706" style={{ marginRight: 4 }} />
+              ) : (
+                <Ionicons name="bookmark-outline" size={12} color="#0284C7" style={{ marginRight: 4 }} />
+              )}
+              <Text style={[styles.memberBadgeText, isPremium && styles.premiumBadgeText]}>
+                {isPremium ? 'Premium Member' : 'Standard Member'}
+              </Text>
+              {isPremium && (
+                <Ionicons name="chevron-forward" size={12} color="#B45309" style={{ marginLeft: 3 }} />
+              )}
+            </TouchableOpacity>
           </View>
         </View>
+
+        {/* 2.5 VIP Member Upgrade Banner (hidden once subscribed) */}
+        {!isPremium && (
+          <VipUpgradeBanner
+            onSubscribePress={() => setVipModalVisible(true)}
+            onDetailsPress={() => setVipModalVisible(true)}
+          />
+        )}
 
         {/* 3. Active Mission Card (Gradient with Fluid Waves) */}
         <View style={styles.missionCard}>
@@ -392,6 +437,99 @@ export const ProfileScreen: React.FC = () => {
           ))}
         </View>
       </ScrollView>
+
+      {/* VIP Member Upgrade Modal */}
+      <Modal
+        visible={vipModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVipModalVisible(false)}
+      >
+        <View style={styles.vipModalOverlay}>
+          <View style={styles.vipModalCard}>
+            <TouchableOpacity
+              style={styles.vipModalCloseBtn}
+              onPress={() => setVipModalVisible(false)}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            >
+              <Ionicons name="close" size={22} color="#64748B" />
+            </TouchableOpacity>
+
+            <Image
+              source={VIP_BADGE_IMG}
+              style={styles.vipModalBadgeImg}
+              resizeMode="contain"
+            />
+            <Text style={styles.vipModalTitle}>
+              {isPremium ? 'PlanKO Premium Member' : 'PlanKO VIP Member'}
+            </Text>
+            <Text style={styles.vipModalSub}>
+              {isPremium
+                ? 'คุณกำลังใช้งานแพ็กเกจ Premium พร้อมสิทธิพิเศษครบทุกฟีเจอร์'
+                : 'ปลดล็อกฟีเจอร์พิเศษ เพื่อการออกกำลังกายที่ดีกว่าเดิม!'}
+            </Text>
+
+            <View style={styles.vipModalPriceBox}>
+              <Text style={styles.vipModalPriceLabel}>
+                {isPremium ? 'สถานะปัจจุบัน: กำลังใช้งาน' : 'เริ่มต้นเพียง'}
+              </Text>
+              <Text style={styles.vipModalPriceValue}>149.- / เดือน</Text>
+            </View>
+
+            <View style={styles.vipModalFeatures}>
+              <View style={styles.vipModalFeatureRow}>
+                <Ionicons name="checkmark-circle" size={20} color="#F59E0B" />
+                <Text style={styles.vipModalFeatureText}>ดูสถิติแบบละเอียดขึ้น</Text>
+              </View>
+              <View style={styles.vipModalFeatureRow}>
+                <Ionicons name="checkmark-circle" size={20} color="#F59E0B" />
+                <Text style={styles.vipModalFeatureText}>รับคำแนะนำ AI ส่วนตัว</Text>
+              </View>
+              <View style={styles.vipModalFeatureRow}>
+                <Ionicons name="checkmark-circle" size={20} color="#F59E0B" />
+                <Text style={styles.vipModalFeatureText}>ไม่มีโฆษณา</Text>
+              </View>
+            </View>
+
+            {isPremium ? (
+              <TouchableOpacity
+                style={styles.vipModalCancelBtn}
+                activeOpacity={0.8}
+                onPress={handleCancelVip}
+              >
+                <Ionicons
+                  name="close-circle-outline"
+                  size={20}
+                  color="#DC2626"
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={styles.vipModalCancelText}>ยกเลิกสมาชิก VIP</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={styles.vipModalConfirmBtn}
+                activeOpacity={0.85}
+                onPress={() => {
+                  updateUser({ isPremium: true });
+                  setVipModalVisible(false);
+                  Alert.alert(
+                    'ยินดีด้วย! 🎉',
+                    'คุณได้อัปเกรดเป็น Premium Member เรียบร้อยแล้ว'
+                  );
+                }}
+              >
+                <MaterialCommunityIcons
+                  name="crown"
+                  size={20}
+                  color="#451A03"
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={styles.vipModalConfirmText}>สมัครสมาชิก VIP (149.-/เดือน)</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 };
@@ -455,8 +593,19 @@ const styles = StyleSheet.create({
   userHeaderCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: 8,
     paddingHorizontal: 4,
+  },
+  userHeaderCardPremium: {
+    marginBottom: 18,
+  },
+  premiumBadge: {
+    backgroundColor: '#FEF3C7',
+    borderColor: '#F59E0B',
+  },
+  premiumBadgeText: {
+    color: '#B45309',
+    fontWeight: '700',
   },
   avatarWrapper: {
     position: 'relative',
@@ -803,6 +952,128 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginLeft: 8,
+  },
+  vipModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.55)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  vipModalCard: {
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 24,
+    alignItems: 'center',
+    shadowColor: '#1E3A8A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.2,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+  vipModalCloseBtn: {
+    position: 'absolute',
+    top: 14,
+    right: 14,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F1F5F9',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  vipModalBadgeImg: {
+    width: 96,
+    height: 64,
+    marginBottom: 8,
+  },
+  vipModalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#1E293B',
+    marginBottom: 6,
+  },
+  vipModalSub: {
+    fontSize: 13,
+    color: '#64748B',
+    textAlign: 'center',
+    lineHeight: 19,
+    marginBottom: 16,
+  },
+  vipModalPriceBox: {
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    borderRadius: 16,
+    paddingVertical: 10,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    marginBottom: 16,
+    width: '100%',
+  },
+  vipModalPriceLabel: {
+    fontSize: 12,
+    color: '#4F46E5',
+    fontWeight: '600',
+  },
+  vipModalPriceValue: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#312E81',
+    marginTop: 2,
+  },
+  vipModalFeatures: {
+    width: '100%',
+    marginBottom: 20,
+  },
+  vipModalFeatureRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  vipModalFeatureText: {
+    fontSize: 14,
+    color: '#334155',
+    fontWeight: '600',
+    marginLeft: 10,
+  },
+  vipModalConfirmBtn: {
+    width: '100%',
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#FACC15',
+    borderWidth: 1.5,
+    borderColor: '#FEF08A',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#B45309',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  vipModalConfirmText: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#451A03',
+  },
+  vipModalCancelBtn: {
+    width: '100%',
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1.5,
+    borderColor: '#FCA5A5',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  vipModalCancelText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#DC2626',
   },
   saveWeightBtnText: {
     fontSize: 15,

@@ -9,6 +9,7 @@ export interface User {
   avatarUrl?: string;
   totalWorkoutCount?: number;
   totalMinutes?: number;
+  isPremium?: boolean;
 }
 
 export interface PostureCategory {
