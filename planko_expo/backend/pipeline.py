@@ -1,4 +1,4 @@
-"""Maintain independent live telemetry and inference state for IMU nodes."""
+"""Maintain independent live telemetry and inference state for IMU nodes, bio, meta, and RFP-605 pads."""
 
 from __future__ import annotations
 
@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from .model_runtime import NodeModel
-from .sample_protocol import make_model_row, parse_bio_payload, parse_imu_payload
+from .sample_protocol import (
+    build_rfp_pad_map,
+    make_model_row,
+    parse_bio_payload,
+    parse_imu_payload,
+    parse_meta_payload,
+)
 
 
 class ImuPipeline:
@@ -20,6 +26,7 @@ class ImuPipeline:
         self.bio_stale_after = float(settings.get("bioStaleAfterSeconds", 5.0))
         self.accel_unit = str(settings["accelUnit"])
         self.gyro_unit = str(settings["gyroUnit"])
+        self.rfp_pad_map = build_rfp_pad_map(settings.get("rfpPadMap"))
         model_settings = settings["model"]
         bundle_path = (root / "Model" / model_settings["bundle"]).resolve()
         model_root = (root / "Model").resolve()
@@ -43,7 +50,9 @@ class ImuPipeline:
         self.last_received_at_ms: int | None = None
         self.gateway: dict[str, Any] | None = None
         self.gateway_epoch = 0
+        self.meta: dict[str, Any] | None = None
         self.pressure: dict[str, Any] | None = None
+        self.rfp_mask: int = 0
         self.bio_state: dict[str, Any] = {
             "nodeId": None,
             "bpm": None,
@@ -87,6 +96,10 @@ class ImuPipeline:
             self.mqtt_status = status
             self.mqtt_error = error
 
+    def set_rfp_mask(self, mask: int) -> None:
+        with self.lock:
+            self.rfp_mask = mask
+
     def reset_streams(self) -> None:
         with self.lock:
             for node_model in self.model_nodes.values():
@@ -95,6 +108,31 @@ class ImuPipeline:
     def note_dropped_payloads(self, amount: int) -> None:
         with self.lock:
             self.dropped_payloads += amount
+
+    def process_meta_payload(self, raw: str | bytes) -> dict[str, Any]:
+        parsed = parse_meta_payload(raw)
+        now_wall_ms = int(time.time() * 1000)
+        with self.lock:
+            prev_boot = self.meta.get("bootId") if self.meta else None
+            new_boot = parsed.get("bootId")
+            boot_changed = (
+                prev_boot is not None
+                and new_boot is not None
+                and new_boot != prev_boot
+            )
+            if boot_changed:
+                self.gateway_epoch += 1
+                for node_id, node_model in self.model_nodes.items():
+                    node_model.reset()
+                    self.nodes[node_id]["lastSignature"] = None
+                    self.nodes[node_id]["lastSeenMonotonic"] = None
+            self.meta = parsed
+            self.last_received_at_ms = now_wall_ms
+            return {
+                "bootChanged": boot_changed,
+                "rfpMask": parsed.get("rfpMask"),
+                "gatewayId": parsed.get("gatewayId", ""),
+            }
 
     def process_bio_payload(self, raw: str | bytes) -> None:
         parsed = parse_bio_payload(raw)
@@ -112,8 +150,70 @@ class ImuPipeline:
             }
             self.last_received_at_ms = now_wall_ms
 
-    def process_payload(self, raw: str | bytes) -> None:
-        parsed = parse_imu_payload(raw)
+    def _ingest_node_sample(
+        self, state: dict[str, Any], node_id: int, sample: dict[str, Any], now_monotonic: float
+    ) -> None:
+        signature = (
+            self.gateway_epoch,
+            sample["streamEpoch"],
+            sample["seq"],
+            sample["ts"],
+        )
+        sample_is_new = signature != state["lastSignature"]
+        if sample_is_new:
+            state["lastSeenMonotonic"] = now_monotonic
+            state["lastSignature"] = signature
+
+        state["telemetry"] = {
+            "seq": sample["seq"],
+            "ts": sample["ts"],
+            "pitch": sample["pitch"],
+            "roll": sample["roll"],
+            "yaw": sample["yaw"],
+            "dropped": sample["dropped"],
+            "isMock": sample["isMock"],
+            "accel": sample["accel"],
+            "gyro": sample["gyro"],
+            "bio": sample["bio"],
+        }
+
+        if not sample_is_new:
+            return
+
+        node_model = self.model_nodes[node_id]
+        if sample["isMock"]:
+            state["prediction"] = self._unknown_for(node_id, "mock_sample")
+            state["missingFields"] = []
+            node_model.reset()
+            return
+
+        row, missing_fields = make_model_row(
+            sample,
+            self.accel_unit,
+            self.gyro_unit,
+            node_model.mount_site,
+            node_model.body_part,
+            node_model.side,
+        )
+        state["missingFields"] = missing_fields
+        if row is None:
+            reason = "missing_" + "_and_".join(missing_fields)
+            state["prediction"] = self._unknown_for(node_id, reason)
+            node_model.reset()
+            return
+
+        try:
+            state["prediction"] = node_model.predict(row)
+        except (KeyError, TypeError, ValueError, FloatingPointError) as error:
+            state["prediction"] = self._unknown_for(
+                node_id, f"invalid_model_input: {error}"
+            )
+            node_model.reset()
+
+    def process_payload(self, raw: str | bytes) -> dict[str, Any]:
+        with self.lock:
+            current_meta = self.meta
+        parsed = parse_imu_payload(raw, meta=current_meta)
         now_monotonic = time.monotonic()
         now_wall_ms = int(time.time() * 1000)
         with self.lock:
@@ -125,7 +225,8 @@ class ImuPipeline:
                     self.nodes[node_id]["lastSignature"] = None
                     self.nodes[node_id]["lastSeenMonotonic"] = None
             self.gateway = parsed["gateway"]
-            self.pressure = parsed["pressure"]
+            if parsed["pressure"] is not None:
+                self.pressure = parsed["pressure"]
             self.last_received_at_ms = now_wall_ms
 
             for node in parsed["nodes"]:
@@ -133,62 +234,17 @@ class ImuPipeline:
                 state = self.nodes.get(node_id)
                 if state is None:
                     continue
+                samples = node.get("samples")
+                if isinstance(samples, list) and samples:
+                    for sample in samples:
+                        self._ingest_node_sample(state, node_id, sample, now_monotonic)
+                else:
+                    self._ingest_node_sample(state, node_id, node, now_monotonic)
 
-                signature = (
-                    self.gateway_epoch,
-                    node["streamEpoch"],
-                    node["seq"],
-                    node["ts"],
-                )
-                sample_is_new = signature != state["lastSignature"]
-                if sample_is_new:
-                    state["lastSeenMonotonic"] = now_monotonic
-                    state["lastSignature"] = signature
-                state["telemetry"] = {
-                    "seq": node["seq"],
-                    "ts": node["ts"],
-                    "pitch": node["pitch"],
-                    "roll": node["roll"],
-                    "yaw": node["yaw"],
-                    "dropped": node["dropped"],
-                    "isMock": node["isMock"],
-                    "accel": node["accel"],
-                    "gyro": node["gyro"],
-                    "bio": node["bio"],
-                }
-
-                if not sample_is_new:
-                    continue
-
-                node_model = self.model_nodes[node_id]
-                if node["isMock"]:
-                    state["prediction"] = self._unknown_for(node_id, "mock_sample")
-                    state["missingFields"] = []
-                    node_model.reset()
-                    continue
-
-                row, missing_fields = make_model_row(
-                    node,
-                    self.accel_unit,
-                    self.gyro_unit,
-                    node_model.mount_site,
-                    node_model.body_part,
-                    node_model.side,
-                )
-                state["missingFields"] = missing_fields
-                if row is None:
-                    reason = "missing_" + "_and_".join(missing_fields)
-                    state["prediction"] = self._unknown_for(node_id, reason)
-                    node_model.reset()
-                    continue
-
-                try:
-                    state["prediction"] = node_model.predict(row)
-                except (KeyError, TypeError, ValueError, FloatingPointError) as error:
-                    state["prediction"] = self._unknown_for(
-                        node_id, f"invalid_model_input: {error}"
-                    )
-                    node_model.reset()
+            return {
+                "rfpMask": parsed.get("rfpMask"),
+                "gatewayId": parsed["gateway"].get("clientId", ""),
+            }
 
     def snapshot(self) -> dict[str, Any]:
         now_monotonic = time.monotonic()
@@ -239,6 +295,12 @@ class ImuPipeline:
                 "receivedAt": self.bio_state["receivedAt"],
             }
 
+            pressed_pads = [
+                pad_id
+                for ch, pad_id in sorted(self.rfp_pad_map.items())
+                if (self.rfp_mask & (1 << ch)) != 0
+            ]
+
             return {
                 "type": "game_snapshot",
                 "mqttStatus": self.mqtt_status,
@@ -247,6 +309,8 @@ class ImuPipeline:
                 "receivedAt": self.last_received_at_ms,
                 "gateway": self.gateway,
                 "pressure": self.pressure,
+                "rfpMask": self.rfp_mask,
+                "pressedPads": pressed_pads,
                 "bio": bio_snapshot,
                 "droppedPayloads": self.dropped_payloads,
                 "model": {

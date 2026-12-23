@@ -1,4 +1,5 @@
 import { NativeModules, Platform } from 'react-native';
+import Constants from 'expo-constants';
 import type {
   BridgeStatusHandler,
   GameModelFrameHandler,
@@ -18,13 +19,27 @@ const getBridgeUrls = (): string[] => {
   }
 
   const urls: string[] = [];
+  const pushHost = (host: string | undefined | null, isHttps = false) => {
+    if (!host) return;
+    const cleanHost = host.replace(/^https?:\/\//i, '').split(/[/:?#]/)[0];
+    if (!cleanHost) return;
+    const scheme = isHttps ? 'wss:' : 'ws:';
+    const candidate = `${scheme}//${cleanHost}:${BRIDGE_PORT}${BRIDGE_PATH}`;
+    if (!urls.includes(candidate)) urls.push(candidate);
+  };
+
+  // Expo SDK 58 (Bridgeless / New Architecture) reliable dev host discovery
+  const expoHostUri =
+    Constants.expoConfig?.hostUri ??
+    (Constants as unknown as { manifest2?: { extra?: { expoClient?: { hostUri?: string } } } })
+      .manifest2?.extra?.expoClient?.hostUri ??
+    (Constants as unknown as { manifest?: { debuggerHost?: string } }).manifest?.debuggerHost;
+  pushHost(expoHostUri, false);
+
   const scriptURL = NativeModules.SourceCode?.scriptURL;
   if (typeof scriptURL === 'string') {
     const host = scriptURL.match(/^https?:\/\/([^/:?#]+)/i)?.[1];
-    if (host) {
-      const scheme = scriptURL.toLowerCase().startsWith('https:') ? 'wss:' : 'ws:';
-      urls.push(`${scheme}//${host}:${BRIDGE_PORT}${BRIDGE_PATH}`);
-    }
+    pushHost(host, scriptURL.toLowerCase().startsWith('https:'));
   }
 
   if (Platform.OS === 'android') {

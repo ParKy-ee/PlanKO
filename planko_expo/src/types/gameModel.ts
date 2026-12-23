@@ -29,10 +29,17 @@ export interface GameBioTelemetry {
   receivedAt: number | null;
 }
 
+export type PadPressEventKind = 'press_start' | 'holding' | 'released';
+
 export interface GamePadEvent {
   type: 'pad_event';
   sensorId: string;
   value: number;
+  event?: PadPressEventKind;
+  channel?: number;
+  raw?: number;
+  ms?: number;
+  mask?: number;
   gatewayId?: string;
   receivedAt: number;
 }
@@ -65,8 +72,10 @@ export interface GameSensorFrame {
   mqttError: string | null;
   topic: string;
   receivedAt: number | null;
-  gateway: { uptimeMs: number; connectedNodes: number } | null;
+  gateway: { uptimeMs: number; connectedNodes: number; clientId?: string; mqttSeq?: number | null } | null;
   pressure: { raw: number; voltage: number; pressed: boolean } | null;
+  rfpMask?: number;
+  pressedPads?: string[];
   bio?: GameBioTelemetry | null;
   droppedPayloads: number;
   model: {

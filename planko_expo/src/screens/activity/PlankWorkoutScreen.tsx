@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
-  Modal,
+  BackHandler,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -207,6 +207,8 @@ export const PlankWorkoutScreen: React.FC = () => {
   const [stepElapsedTime, setStepElapsedTime] = useState(0);
   const [lastHitRating, setLastHitRating] = useState<HitRating | null>(null);
   const [lastHitPadId, setLastHitPadId] = useState<string | null>(null);
+  const [pressedPads, setPressedPads] = useState<Record<string, boolean>>({});
+  const padReleaseTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [gameFrame, setGameFrame] = useState<GameSensorFrame>(INITIAL_GAME_MODEL_FRAME);
   const [bridgeStatus, setBridgeStatus] = useState<BridgeConnectionStatus>('connecting');
   const [bridgeError, setBridgeError] = useState<string | null>(null);
@@ -497,42 +499,37 @@ export const PlankWorkoutScreen: React.FC = () => {
     if (isPaused || isFinished) return;
 
     const interval = setInterval(() => {
-      setTimeLeft((previous) => {
-        if (previous <= 1) {
-          if (isResting) {
-            if (currentPostureIndex + 1 < activePostureList.length) {
-              setCurrentPostureIndex((index) => index + 1);
-              setIsResting(false);
-              return durationPerPosture;
-            }
-
-            setIsFinished(true);
-            return 0;
-          }
-
-          if (currentPostureIndex + 1 < activePostureList.length) {
-            setIsResting(true);
-            return restTime;
-          }
-
-          setIsFinished(true);
-          return 0;
-        }
-
-        return previous - 1;
-      });
-
-      setTotalElapsedTime((previous) => {
-        const nextTime = previous + 1;
-        return nextTime;
-      });
-
+      setTimeLeft((previous) => (previous > 0 ? previous - 1 : 0));
+      setTotalElapsedTime((previous) => previous + 1);
       if (!isResting) {
         setStepElapsedTime((previous) => previous + 1);
       }
     }, 1000);
 
     return () => clearInterval(interval);
+  }, [isFinished, isPaused, isResting]);
+
+  useEffect(() => {
+    if (isPaused || isFinished || timeLeft > 0) return;
+
+    if (isResting) {
+      if (currentPostureIndex + 1 < activePostureList.length) {
+        setCurrentPostureIndex((index) => index + 1);
+        setIsResting(false);
+        setTimeLeft(durationPerPosture);
+        return;
+      }
+      setIsFinished(true);
+      return;
+    }
+
+    if (currentPostureIndex + 1 < activePostureList.length) {
+      setIsResting(true);
+      setTimeLeft(restTime);
+      return;
+    }
+
+    setIsFinished(true);
   }, [
     activePostureList.length,
     currentPostureIndex,
@@ -541,7 +538,17 @@ export const PlankWorkoutScreen: React.FC = () => {
     isPaused,
     isResting,
     restTime,
+    timeLeft,
   ]);
+
+  useEffect(() => {
+    if (!isFinished) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleBackToPrevious();
+      return true;
+    });
+    return () => sub.remove();
+  }, [isFinished]);
 
   const handlePadTap = (padId: string) => {
     const target = findNearestRhythmTarget(padId, rhythmTime);
@@ -595,18 +602,62 @@ export const PlankWorkoutScreen: React.FC = () => {
   isWorkoutActiveRef.current = !isPaused && !isResting && !isFinished;
 
   useEffect(() => {
-    return connectGameModelBridge(
+    const disconnect = connectGameModelBridge(
       setGameFrame,
       (status, error) => {
         setBridgeStatus(status);
         setBridgeError(error || null);
       },
       (padEvent) => {
-        if (isWorkoutActiveRef.current && padEvent.value > 0) {
-          handlePadTapRef.current(padEvent.sensorId);
+        const padId = padEvent.sensorId;
+        const existingTimer = padReleaseTimersRef.current[padId];
+        if (existingTimer) {
+          clearTimeout(existingTimer);
+          delete padReleaseTimersRef.current[padId];
+        }
+
+        const kind =
+          padEvent.event ??
+          (padEvent.value === 2
+            ? 'holding'
+            : padEvent.value > 0
+              ? 'press_start'
+              : 'released');
+
+        if (kind === 'press_start' || kind === 'holding') {
+          setPressedPads((previous) =>
+            previous[padId] ? previous : { ...previous, [padId]: true },
+          );
+          // Stale release guard (500ms) in case a QoS-0 released packet is dropped
+          padReleaseTimersRef.current[padId] = setTimeout(() => {
+            delete padReleaseTimersRef.current[padId];
+            setPressedPads((previous) => {
+              if (!previous[padId]) return previous;
+              const next = { ...previous };
+              delete next[padId];
+              return next;
+            });
+          }, kind === 'holding' ? 500 : 1200);
+
+          if (kind === 'press_start' && isWorkoutActiveRef.current) {
+            handlePadTapRef.current(padId);
+          }
+        } else {
+          setPressedPads((previous) => {
+            if (!previous[padId]) return previous;
+            const next = { ...previous };
+            delete next[padId];
+            return next;
+          });
         }
       },
     );
+
+    return () => {
+      disconnect();
+      Object.values(padReleaseTimersRef.current).forEach(clearTimeout);
+      padReleaseTimersRef.current = {};
+    };
   }, []);
 
   const hasSavedRef = useRef(false);
@@ -689,6 +740,7 @@ export const PlankWorkoutScreen: React.FC = () => {
     const ringOpacity = isOnBeat ? 1 : 0.34 + (0.66 * guideProgress);
     const padSize = 48 * scale;
     const isRatingPad = lastHitRating !== null && lastHitPadId === padId;
+    const isSensorPressed = Boolean(pressedPads[padId]);
     const badgeWidth = 84 * scale;
     const badgeHeight = 28 * scale;
 
@@ -704,11 +756,14 @@ export const PlankWorkoutScreen: React.FC = () => {
             borderRadius: padSize / 2,
           marginHorizontal: 5 * scale,
           },
+          isSensorPressed && styles.padButtonPressed,
           isRatingPad && styles.padButtonRatingTarget,
         ]}
         activeOpacity={0.75}
       >
-        <Text style={styles.padText}>{padId.substring(1)}</Text>
+        <Text style={[styles.padText, isSensorPressed && styles.padTextPressed]}>
+          {padId.substring(1)}
+        </Text>
         {guideTarget && (
           <View
             pointerEvents="none"
@@ -1083,12 +1138,7 @@ export const PlankWorkoutScreen: React.FC = () => {
         </View>
       </View>
 
-      <Modal
-        visible={isFinished}
-        animationType="fade"
-        transparent={true}
-        onRequestClose={handleBackToPrevious}
-      >
+      {isFinished && (
         <View style={styles.completeModalOverlay}>
           <View style={styles.completeCardWrapper}>
             {/* Header Bar */}
@@ -1257,7 +1307,7 @@ export const PlankWorkoutScreen: React.FC = () => {
             </View>
           </View>
         </View>
-      </Modal>
+      )}
     </SafeAreaView>
   );
 };
@@ -1710,6 +1760,17 @@ const styles = StyleSheet.create({
     overflow: 'visible',
     zIndex: 2,
   },
+  padButtonPressed: {
+    backgroundColor: 'rgba(116, 240, 194, 0.42)',
+    borderColor: '#74F0C2',
+    borderWidth: 3.5,
+    transform: [{ scale: 0.92 }],
+    shadowColor: '#74F0C2',
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    elevation: 10,
+  },
   padButtonRatingTarget: {
     zIndex: 100,
     elevation: 20,
@@ -1719,6 +1780,9 @@ const styles = StyleSheet.create({
     fontSize: 19,
     lineHeight: 21,
     fontWeight: '700',
+  },
+  padTextPressed: {
+    color: '#E9FFF8',
   },
   noteRing: {
     position: 'absolute',
@@ -1834,7 +1898,13 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   completeModalOverlay: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 1000,
+    elevation: 20,
     backgroundColor: 'rgba(0, 0, 0, 0.65)',
     justifyContent: 'center',
     alignItems: 'center',
