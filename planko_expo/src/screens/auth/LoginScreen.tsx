@@ -62,7 +62,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
       <Svg
         width={SCREEN_WIDTH}
         height={SCREEN_HEIGHT}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       >
         <Defs>
           <SvgGradient id="screenBgGrad" x1="0" y1="0" x2="0" y2="1">
@@ -245,7 +245,7 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
                 <Svg
                   width={SCREEN_WIDTH - 76}
                   height={54}
-                  style={StyleSheet.absoluteFillObject}
+                  style={StyleSheet.absoluteFill}
                 >
                   <Defs>
                     <SvgGradient id="loginBtnGrad" x1="0" y1="0" x2="1" y2="1">

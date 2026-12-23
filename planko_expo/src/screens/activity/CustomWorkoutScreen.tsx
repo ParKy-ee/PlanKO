@@ -77,7 +77,7 @@ export const CustomWorkoutScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0084FF" />
+      <StatusBar barStyle="light-content" />
 
       {/* 1. Header (Blue Bar) */}
       <View style={styles.topHeader}>

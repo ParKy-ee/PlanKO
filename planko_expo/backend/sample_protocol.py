@@ -1,11 +1,15 @@
-"""Validation and unit conversion for the ESP32 `planko/imu` payload."""
+"""Validation and unit conversion for the ESP32 `planko/imu`, `planko/bio`, and `planko/pad` payloads."""
 
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
 G = 9.80665
+VALID_PAD_IDS = frozenset(
+    {f"{side}{num}" for side in ("L", "R") for num in range(1, 9)}
+)
 
 
 def _finite_number(value: Any) -> float | None:
@@ -41,9 +45,15 @@ def _first_vector(payload: dict[str, Any], array_key: str, axis_keys: tuple[str,
     return None
 
 
-def parse_imu_payload(raw: str | bytes) -> dict[str, Any]:
-    import json
+def _parse_temperature(obj: dict[str, Any]) -> float | None:
+    raw = obj.get("temperature", obj.get("temp"))
+    temp = _finite_number(raw)
+    if temp is not None and 20.0 <= temp <= 45.0:
+        return round(temp, 1)
+    return None
 
+
+def parse_imu_payload(raw: str | bytes) -> dict[str, Any]:
     try:
         payload = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as error:
@@ -54,22 +64,32 @@ def parse_imu_payload(raw: str | bytes) -> dict[str, Any]:
     gateway = payload.get("gateway")
     pressure = payload.get("pressure")
     nodes = payload.get("nodes")
-    if not isinstance(gateway, dict) or not isinstance(pressure, dict) or not isinstance(nodes, list):
-        raise ValueError("missing_gateway_pressure_or_nodes")
+    if not isinstance(gateway, dict) or not isinstance(nodes, list):
+        raise ValueError("missing_gateway_or_nodes")
 
     connected_nodes = _integer(gateway.get("connectedNodes"))
     uptime_ms = _integer(gateway.get("uptimeMs"))
-    raw_pressure = _finite_number(pressure.get("raw"))
-    voltage = _finite_number(pressure.get("voltage"))
-    if connected_nodes is None or uptime_ms is None or raw_pressure is None or voltage is None:
-        raise ValueError("invalid_gateway_or_pressure_fields")
-    if not isinstance(pressure.get("pressed"), bool):
-        raise ValueError("invalid_pressure_pressed")
+    if connected_nodes is None or uptime_ms is None:
+        raise ValueError("invalid_gateway_fields")
+
+    parsed_pressure: dict[str, Any] | None = None
+    if isinstance(pressure, dict):
+        raw_pressure = _finite_number(pressure.get("raw"))
+        voltage = _finite_number(pressure.get("voltage"))
+        pressed = pressure.get("pressed")
+        if raw_pressure is not None and voltage is not None and isinstance(pressed, bool):
+            parsed_pressure = {
+                "raw": raw_pressure,
+                "voltage": voltage,
+                "pressed": pressed,
+            }
 
     normalized_nodes = []
     seen_node_ids: set[int] = set()
     for node in nodes:
         if not isinstance(node, dict):
+            continue
+        if node.get("connected") is False:
             continue
         node_id = _integer(node.get("nodeId"))
         seq = _integer(node.get("seq"))
@@ -91,6 +111,7 @@ def parse_imu_payload(raw: str | bytes) -> dict[str, Any]:
         bpm = _finite_number(bio.get("bpm"))
         spo2 = _finite_number(bio.get("spo2"))
         finger = bio.get("finger") is True
+        temperature = _parse_temperature(bio)
         calibration_id = node.get("calibrationId", node.get("calibration_id", ""))
         if not isinstance(calibration_id, str):
             calibration_id = ""
@@ -108,8 +129,9 @@ def parse_imu_payload(raw: str | bytes) -> dict[str, Any]:
                 "accel": accel,
                 "gyro": gyro,
                 "bio": {
-                    "bpm": bpm if finger and bpm and bpm > 0 else None,
-                    "spo2": spo2 if finger and spo2 and 0 < spo2 <= 100 else None,
+                    "bpm": round(bpm, 1) if finger and bpm and bpm > 0 else None,
+                    "spo2": round(spo2) if finger and spo2 and 0 < spo2 <= 100 else None,
+                    "temperature": temperature,
                     "finger": finger,
                 },
                 "calibrated": node.get("calibrated") is True,
@@ -135,8 +157,59 @@ def parse_imu_payload(raw: str | bytes) -> dict[str, Any]:
 
     return {
         "gateway": {"uptimeMs": uptime_ms, "connectedNodes": connected_nodes},
-        "pressure": {"raw": raw_pressure, "voltage": voltage, "pressed": pressure["pressed"]},
+        "pressure": parsed_pressure,
         "nodes": normalized_nodes,
+    }
+
+
+def parse_bio_payload(raw: str | bytes) -> dict[str, Any]:
+    """Parse `planko/bio` JSON published by the ESP32 Gateway (MAX30102 + optional temp)."""
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as error:
+        raise ValueError("invalid_bio_json") from error
+    if not isinstance(payload, dict):
+        raise ValueError("unexpected_bio_payload")
+
+    node_id = _integer(payload.get("nodeId"))
+    if node_id is None:
+        node_id = 1
+    finger = payload.get("finger") is True
+    bpm = _finite_number(payload.get("bpm"))
+    spo2 = _finite_number(payload.get("spo2"))
+    temperature = _parse_temperature(payload)
+
+    return {
+        "nodeId": node_id,
+        "finger": finger,
+        "bpm": round(bpm, 1) if finger and bpm and 20 <= bpm <= 240 else None,
+        "spo2": round(spo2) if finger and spo2 and 50 <= spo2 <= 100 else None,
+        "temperature": temperature,
+    }
+
+
+def parse_pad_payload(raw: str | bytes) -> dict[str, Any]:
+    """Parse `planko/pad` JSON published by the ESP32 Gateway when a pad is pressed."""
+    try:
+        payload = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as error:
+        raise ValueError("invalid_pad_json") from error
+    if not isinstance(payload, dict):
+        raise ValueError("unexpected_pad_payload")
+
+    sensor_id = str(payload.get("sensorId", "")).strip().upper()
+    if sensor_id not in VALID_PAD_IDS:
+        raise ValueError(f"unknown_pad_id:{sensor_id}")
+
+    value = _finite_number(payload.get("value"))
+    if value is None:
+        raise ValueError("invalid_pad_value")
+
+    gateway_id = str(payload.get("gatewayId", ""))
+    return {
+        "sensorId": sensor_id,
+        "value": int(value),
+        "gatewayId": gateway_id,
     }
 
 

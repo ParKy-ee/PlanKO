@@ -263,7 +263,7 @@ export const ReadyToPlayScreen: React.FC = () => {
   // Audio Preview Simulator
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [previewElapsed, setPreviewElapsed] = useState(0);
-  const previewTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const previewTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Waveform animation values (28 bars to fill slot nicely)
   const waveformAnim = useRef(
@@ -457,7 +457,7 @@ export const ReadyToPlayScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0084FF" translucent={false} />
+      <StatusBar barStyle="light-content" />
 
       {/* Top Header Bar */}
       <View style={styles.topHeader}>

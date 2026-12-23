@@ -91,14 +91,14 @@ export const ProfileScreen: React.FC = () => {
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
       });
 
-      if (!result.cancelled && 'uri' in result) {
-        updateUser({ avatarUrl: result.uri });
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        updateUser({ avatarUrl: result.assets[0].uri });
         Alert.alert('Success', 'Profile photo updated successfully.');
       }
     } catch (error) {
@@ -121,8 +121,8 @@ export const ProfileScreen: React.FC = () => {
         quality: 0.8,
       });
 
-      if (!result.cancelled && 'uri' in result) {
-        updateUser({ avatarUrl: result.uri });
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        updateUser({ avatarUrl: result.assets[0].uri });
         Alert.alert('Success', 'Profile photo updated successfully.');
       }
     } catch (error) {
@@ -154,7 +154,7 @@ export const ProfileScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0084FF" />
+      <StatusBar barStyle="light-content" />
 
       {/* 1. Header (Blue Bar) */}
       <View style={styles.topHeader}>
@@ -251,7 +251,7 @@ export const ProfileScreen: React.FC = () => {
             width={MISSION_CARD_WIDTH}
             height={160}
             viewBox={`0 0 ${MISSION_CARD_WIDTH} 160`}
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
           >
             <Defs>
               <SvgGradient id="profileMissionGrad" x1="0" y1="0" x2="1" y2="1">

@@ -240,15 +240,75 @@ export const PlankWorkoutScreen: React.FC = () => {
     inputRange: [0, 1],
     outputRange: [0, 0.3],
   });
-  const liveBio = gameFrame.nodes
+  const streamBio =
+    gameFrame.bio && gameFrame.bio.status === 'live'
+      ? gameFrame.bio
+      : null;
+  const nodeBio = gameFrame.nodes
     .filter((node) => node.status === 'live' && node.telemetry?.bio.finger)
     .map((node) => node.telemetry?.bio)
     .find((bio) => bio && (bio.bpm !== null || bio.spo2 !== null));
+  const liveBio = streamBio ?? nodeBio ?? null;
 
-  const currentBpm = liveBio?.bpm ?? 120;
-  const exertionLevel = currentBpm > 140 ? 'High' : currentBpm >= 105 ? 'Moderate' : 'Low';
-  const exertionPercent = (currentBpm > 140 ? '80%' : currentBpm >= 105 ? '52%' : '24%') as ViewStyle['left'];
-  const exertionColor = currentBpm > 140 ? '#EF4444' : currentBpm >= 105 ? '#EAA023' : '#16A34A';
+  const currentBpm =
+    liveBio && liveBio.finger && liveBio.bpm !== null
+      ? Math.round(liveBio.bpm)
+      : null;
+  const currentSpo2 =
+    liveBio && liveBio.finger && liveBio.spo2 !== null
+      ? Math.round(liveBio.spo2)
+      : null;
+  const currentTemp =
+    liveBio?.temperature != null ? liveBio.temperature.toFixed(1) : null;
+
+  const exertionLevel =
+    currentBpm === null
+      ? 'Waiting'
+      : currentBpm > 140
+      ? 'High'
+      : currentBpm >= 105
+      ? 'Moderate'
+      : 'Low';
+  const exertionRatio =
+    currentBpm === null
+      ? 12
+      : Math.max(8, Math.min(92, Math.round(((currentBpm - 60) / 120) * 84 + 8)));
+  const exertionPercent = `${exertionRatio}%` as ViewStyle['left'];
+  const exertionColor =
+    currentBpm === null
+      ? '#94A3B8'
+      : currentBpm > 140
+      ? '#EF4444'
+      : currentBpm >= 105
+      ? '#EAA023'
+      : '#16A34A';
+
+  const liveImuNodes = gameFrame.nodes.filter((node) => node.status === 'live');
+  const primaryImuNode = liveImuNodes[0] ?? null;
+  const postureStatus = (() => {
+    if (!primaryImuNode) {
+      return { label: 'Waiting for sensor', color: '#94A3B8' };
+    }
+    const action = primaryImuNode.prediction?.action;
+    if (action === 'lumbar_flexion') {
+      return { label: 'Adjust: Back flexed', color: '#F59E0B' };
+    }
+    if (action === 'lumbar_extension') {
+      return { label: 'Adjust: Back arched', color: '#EF4444' };
+    }
+    const telemetry = primaryImuNode.telemetry;
+    if (telemetry && (Math.abs(telemetry.pitch) > 25 || Math.abs(telemetry.roll) > 25)) {
+      return { label: 'Adjust posture', color: '#F59E0B' };
+    }
+    return { label: 'Posture aligned', color: '#16A34A' };
+  })();
+
+  const sensorStatusLabel =
+    bridgeStatus === 'connected' && gameFrame.mqttStatus === 'connected'
+      ? 'connected'
+      : bridgeStatus === 'connected'
+      ? 'waiting'
+      : 'off';
 
   useEffect(() => {
     setStepElapsedTime(0);
@@ -529,12 +589,22 @@ export const PlankWorkoutScreen: React.FC = () => {
     showHitRating('BAD', padId);
   };
 
+  const handlePadTapRef = useRef(handlePadTap);
+  handlePadTapRef.current = handlePadTap;
+  const isWorkoutActiveRef = useRef(false);
+  isWorkoutActiveRef.current = !isPaused && !isResting && !isFinished;
+
   useEffect(() => {
     return connectGameModelBridge(
       setGameFrame,
       (status, error) => {
         setBridgeStatus(status);
         setBridgeError(error || null);
+      },
+      (padEvent) => {
+        if (isWorkoutActiveRef.current && padEvent.value > 0) {
+          handlePadTapRef.current(padEvent.sensorId);
+        }
       },
     );
   }, []);
@@ -557,7 +627,7 @@ export const PlankWorkoutScreen: React.FC = () => {
       kcal: calculatedKcal,
       accuracy,
       maxCombo: maxCombo || 50,
-      avgBpm: liveBio?.bpm ?? 0,
+      avgBpm: currentBpm ?? 0,
       postureHits: combo || 16,
     });
   };
@@ -764,7 +834,7 @@ export const PlankWorkoutScreen: React.FC = () => {
               combo {combo || 0}, {score || 0} Point
               {'   '}
               <Text style={styles.hudSensorStatus}>
-                Sensor: {bridgeStatus === 'connected' ? 'connected' : 'off'}
+                Sensor: {sensorStatusLabel}
               </Text>
             </Text>
             <TouchableOpacity style={styles.settingsBadge} activeOpacity={0.75}>
@@ -846,7 +916,7 @@ export const PlankWorkoutScreen: React.FC = () => {
                     </Text>
                     <View style={styles.vitalValueRow}>
                       <Text style={[styles.vitalValue, { fontSize: 9.5 * boardScale }]}>
-                        {currentBpm}
+                        {currentBpm !== null ? currentBpm : '--'}
                       </Text>
                       <Text style={[styles.vitalUnit, { fontSize: 5.5 * boardScale, marginLeft: 1 * boardScale }]}>
                         BPM
@@ -868,7 +938,7 @@ export const PlankWorkoutScreen: React.FC = () => {
                     </Text>
                     <View style={styles.vitalValueRow}>
                       <Text style={[styles.vitalValue, { fontSize: 9.5 * boardScale }]}>
-                        {liveBio?.spo2 ?? 98}
+                        {currentSpo2 !== null ? currentSpo2 : '--'}
                       </Text>
                       <Text style={[styles.vitalUnit, { fontSize: 5.5 * boardScale, marginLeft: 1 * boardScale }]}>
                         %
@@ -890,7 +960,7 @@ export const PlankWorkoutScreen: React.FC = () => {
                     </Text>
                     <View style={styles.vitalValueRow}>
                       <Text style={[styles.vitalValue, { fontSize: 9.5 * boardScale }]}>
-                        36.5
+                        {currentTemp !== null ? currentTemp : '--'}
                       </Text>
                       <Text style={[styles.vitalUnit, { fontSize: 5.5 * boardScale, marginLeft: 1 * boardScale }]}>
                         °C
@@ -949,6 +1019,7 @@ export const PlankWorkoutScreen: React.FC = () => {
                     style={[
                       styles.vitalsGreenDot,
                       {
+                        backgroundColor: postureStatus.color,
                         width: 3.5 * boardScale,
                         height: 3.5 * boardScale,
                         borderRadius: 1.75 * boardScale,
@@ -956,8 +1027,13 @@ export const PlankWorkoutScreen: React.FC = () => {
                       },
                     ]}
                   />
-                  <Text style={[styles.vitalsStatusText, { fontSize: 6.5 * boardScale }]}>
-                    Posture aligned
+                  <Text
+                    style={[
+                      styles.vitalsStatusText,
+                      { fontSize: 6.5 * boardScale, color: postureStatus.color },
+                    ]}
+                  >
+                    {postureStatus.label}
                   </Text>
                 </View>
               </View>

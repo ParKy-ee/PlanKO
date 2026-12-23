@@ -140,7 +140,7 @@ export const UserDetailScreen: React.FC<Props> = ({ navigation }) => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0080FF" />
+      <StatusBar barStyle="light-content" />
 
       {/* Top App Header with Back Btn & PlankO Logo */}
       <View style={styles.topHeader}>

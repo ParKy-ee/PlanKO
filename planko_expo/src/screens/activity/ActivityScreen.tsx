@@ -55,7 +55,7 @@ export const ActivityScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0084FF" />
+      <StatusBar barStyle="light-content" />
 
       {/* 1. Standard Top Header (Same as Calendar & Profile) */}
       <View style={styles.topHeader}>
@@ -105,7 +105,7 @@ export const ActivityScreen: React.FC = () => {
                 width={CARD_WIDTH}
                 height={CARD_HEIGHT}
                 viewBox={`0 0 ${CARD_WIDTH} ${CARD_HEIGHT}`}
-                style={StyleSheet.absoluteFillObject}
+                style={StyleSheet.absoluteFill}
               >
                 <Defs>
                   <SvgGradient id="blueCardGrad" x1="0" y1="0" x2="1" y2="1">
@@ -191,7 +191,7 @@ export const ActivityScreen: React.FC = () => {
                 width={CARD_WIDTH}
                 height={CARD_HEIGHT}
                 viewBox={`0 0 ${CARD_WIDTH} ${CARD_HEIGHT}`}
-                style={StyleSheet.absoluteFillObject}
+                style={StyleSheet.absoluteFill}
               >
                 <Defs>
                   <SvgGradient id="purpleCardGrad" x1="0" y1="0" x2="1" y2="1">

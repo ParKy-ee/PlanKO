@@ -2,6 +2,8 @@ import { NativeModules, Platform } from 'react-native';
 import type {
   BridgeStatusHandler,
   GameModelFrameHandler,
+  GamePadEvent,
+  GamePadEventHandler,
   GameSensorFrame,
 } from '../types/gameModel';
 
@@ -9,19 +11,30 @@ const BRIDGE_PORT = 8765;
 const BRIDGE_PATH = '/ws';
 const RETRY_DELAY_MS = 3000;
 
-const getBridgeUrl = (): string | null => {
+const getBridgeUrls = (): string[] => {
   if (Platform.OS === 'web' && typeof window !== 'undefined') {
     const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return `${scheme}//${window.location.hostname}:${BRIDGE_PORT}${BRIDGE_PATH}`;
+    return [`${scheme}//${window.location.hostname}:${BRIDGE_PORT}${BRIDGE_PATH}`];
   }
 
+  const urls: string[] = [];
   const scriptURL = NativeModules.SourceCode?.scriptURL;
-  if (typeof scriptURL !== 'string') return null;
+  if (typeof scriptURL === 'string') {
+    const host = scriptURL.match(/^https?:\/\/([^/:?#]+)/i)?.[1];
+    if (host) {
+      const scheme = scriptURL.toLowerCase().startsWith('https:') ? 'wss:' : 'ws:';
+      urls.push(`${scheme}//${host}:${BRIDGE_PORT}${BRIDGE_PATH}`);
+    }
+  }
 
-  const host = scriptURL.match(/^https?:\/\/([^/:?#]+)/i)?.[1];
-  if (!host) return null;
-  const scheme = scriptURL.toLowerCase().startsWith('https:') ? 'wss:' : 'ws:';
-  return `${scheme}//${host}:${BRIDGE_PORT}${BRIDGE_PATH}`;
+  if (Platform.OS === 'android') {
+    const emulatorUrl = `ws://10.0.2.2:${BRIDGE_PORT}${BRIDGE_PATH}`;
+    if (!urls.includes(emulatorUrl)) urls.push(emulatorUrl);
+    const localUrl = `ws://127.0.0.1:${BRIDGE_PORT}${BRIDGE_PATH}`;
+    if (!urls.includes(localUrl)) urls.push(localUrl);
+  }
+
+  return urls;
 };
 
 const isGameSensorFrame = (value: unknown): value is GameSensorFrame => {
@@ -35,12 +48,23 @@ const isGameSensorFrame = (value: unknown): value is GameSensorFrame => {
   );
 };
 
+const isGamePadEvent = (value: unknown): value is GamePadEvent => {
+  if (!value || typeof value !== 'object') return false;
+  const event = value as Record<string, unknown>;
+  return (
+    event.type === 'pad_event' &&
+    typeof event.sensorId === 'string' &&
+    typeof event.value === 'number'
+  );
+};
+
 export const connectGameModelBridge = (
   onFrame: GameModelFrameHandler,
   onStatus: BridgeStatusHandler,
+  onPadEvent?: GamePadEventHandler,
 ): (() => void) => {
-  const url = getBridgeUrl();
-  if (!url) {
+  const urls = getBridgeUrls();
+  if (urls.length === 0) {
     onStatus('off', 'หา address ของ Expo development server ไม่พบ');
     return () => {};
   }
@@ -48,15 +72,18 @@ export const connectGameModelBridge = (
   let active = true;
   let socket: WebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let urlIndex = 0;
 
   const connect = () => {
     if (!active) return;
+    const url = urls[urlIndex % urls.length];
     onStatus('connecting');
 
     try {
       socket = new WebSocket(url);
     } catch (error) {
       onStatus('disconnected', error instanceof Error ? error.message : 'สร้าง WebSocket ไม่สำเร็จ');
+      urlIndex += 1;
       retryTimer = setTimeout(connect, RETRY_DELAY_MS);
       return;
     }
@@ -68,6 +95,10 @@ export const connectGameModelBridge = (
       if (!active || typeof event.data !== 'string') return;
       try {
         const parsed: unknown = JSON.parse(event.data);
+        if (isGamePadEvent(parsed)) {
+          onPadEvent?.(parsed);
+          return;
+        }
         if (isGameSensorFrame(parsed)) onFrame(parsed);
       } catch {
         // Ignore a malformed bridge frame and wait for its next snapshot.
@@ -79,6 +110,7 @@ export const connectGameModelBridge = (
     socket.onclose = () => {
       if (!active) return;
       onStatus('disconnected');
+      urlIndex += 1;
       retryTimer = setTimeout(connect, RETRY_DELAY_MS);
     };
   };
@@ -99,6 +131,15 @@ export const INITIAL_GAME_MODEL_FRAME: GameSensorFrame = {
   receivedAt: null,
   gateway: null,
   pressure: null,
+  bio: {
+    status: 'missing',
+    nodeId: null,
+    bpm: null,
+    spo2: null,
+    temperature: null,
+    finger: false,
+    receivedAt: null,
+  },
   droppedPayloads: 0,
   model: {
     bundle: 'model',
@@ -124,4 +165,3 @@ export const INITIAL_GAME_MODEL_FRAME: GameSensorFrame = {
     missingFields: [],
   })),
 };
-

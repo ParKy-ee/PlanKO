@@ -91,7 +91,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
       <Svg
         width={SCREEN_WIDTH}
         height={SCREEN_HEIGHT}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       >
         <Defs>
           <SvgGradient id="regScreenBgGrad" x1="0" y1="0" x2="0" y2="1">
@@ -373,7 +373,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
               <Svg
                 width={SCREEN_WIDTH - 40}
                 height={52}
-                style={StyleSheet.absoluteFillObject}
+                style={StyleSheet.absoluteFill}
               >
                 <Defs>
                   <SvgGradient id="regBtnGrad" x1="0" y1="0" x2="1" y2="1">

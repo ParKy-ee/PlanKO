@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .model_runtime import NodeModel
-from .sample_protocol import make_model_row, parse_imu_payload
+from .sample_protocol import make_model_row, parse_bio_payload, parse_imu_payload
 
 
 class ImuPipeline:
@@ -17,6 +17,7 @@ class ImuPipeline:
         self.settings = settings
         self.node_ids = [int(node_id) for node_id in settings["nodes"]]
         self.stale_after = float(settings["staleAfterSeconds"])
+        self.bio_stale_after = float(settings.get("bioStaleAfterSeconds", 5.0))
         self.accel_unit = str(settings["accelUnit"])
         self.gyro_unit = str(settings["gyroUnit"])
         model_settings = settings["model"]
@@ -43,6 +44,15 @@ class ImuPipeline:
         self.gateway: dict[str, Any] | None = None
         self.gateway_epoch = 0
         self.pressure: dict[str, Any] | None = None
+        self.bio_state: dict[str, Any] = {
+            "nodeId": None,
+            "bpm": None,
+            "spo2": None,
+            "temperature": None,
+            "finger": False,
+            "receivedAt": None,
+            "lastSeenMonotonic": None,
+        }
         self.dropped_payloads = 0
         self.nodes = {
             node_id: {
@@ -85,6 +95,22 @@ class ImuPipeline:
     def note_dropped_payloads(self, amount: int) -> None:
         with self.lock:
             self.dropped_payloads += amount
+
+    def process_bio_payload(self, raw: str | bytes) -> None:
+        parsed = parse_bio_payload(raw)
+        now_monotonic = time.monotonic()
+        now_wall_ms = int(time.time() * 1000)
+        with self.lock:
+            self.bio_state = {
+                "nodeId": parsed["nodeId"],
+                "bpm": parsed["bpm"],
+                "spo2": parsed["spo2"],
+                "temperature": parsed["temperature"],
+                "finger": parsed["finger"],
+                "receivedAt": now_wall_ms,
+                "lastSeenMonotonic": now_monotonic,
+            }
+            self.last_received_at_ms = now_wall_ms
 
     def process_payload(self, raw: str | bytes) -> None:
         parsed = parse_imu_payload(raw)
@@ -195,6 +221,24 @@ class ImuPipeline:
             model_versions = sorted(
                 {model.bundle["model_version"] for model in self.model_nodes.values()}
             )
+            bio_last_seen = self.bio_state["lastSeenMonotonic"]
+            if bio_last_seen is None:
+                bio_status = "missing"
+            elif now_monotonic - bio_last_seen > self.bio_stale_after:
+                bio_status = "stale"
+            else:
+                bio_status = "live"
+
+            bio_snapshot = {
+                "status": bio_status,
+                "nodeId": self.bio_state["nodeId"],
+                "bpm": self.bio_state["bpm"] if bio_status == "live" else None,
+                "spo2": self.bio_state["spo2"] if bio_status == "live" else None,
+                "temperature": self.bio_state["temperature"] if bio_status == "live" else None,
+                "finger": self.bio_state["finger"] if bio_status == "live" else False,
+                "receivedAt": self.bio_state["receivedAt"],
+            }
+
             return {
                 "type": "game_snapshot",
                 "mqttStatus": self.mqtt_status,
@@ -203,6 +247,7 @@ class ImuPipeline:
                 "receivedAt": self.last_received_at_ms,
                 "gateway": self.gateway,
                 "pressure": self.pressure,
+                "bio": bio_snapshot,
                 "droppedPayloads": self.dropped_payloads,
                 "model": {
                     "bundle": model_settings["bundle"],

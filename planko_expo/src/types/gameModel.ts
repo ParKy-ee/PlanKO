@@ -14,8 +14,27 @@ export interface GameImuTelemetry {
   bio: {
     bpm: number | null;
     spo2: number | null;
+    temperature?: number | null;
     finger: boolean;
   };
+}
+
+export interface GameBioTelemetry {
+  status: ImuNodeStatus;
+  nodeId: number | null;
+  bpm: number | null;
+  spo2: number | null;
+  temperature: number | null;
+  finger: boolean;
+  receivedAt: number | null;
+}
+
+export interface GamePadEvent {
+  type: 'pad_event';
+  sensorId: string;
+  value: number;
+  gatewayId?: string;
+  receivedAt: number;
 }
 
 export interface GameModelPrediction {
@@ -48,6 +67,7 @@ export interface GameSensorFrame {
   receivedAt: number | null;
   gateway: { uptimeMs: number; connectedNodes: number } | null;
   pressure: { raw: number; voltage: number; pressed: boolean } | null;
+  bio?: GameBioTelemetry | null;
   droppedPayloads: number;
   model: {
     bundle: string;
@@ -60,4 +80,5 @@ export interface GameSensorFrame {
 }
 
 export type GameModelFrameHandler = (frame: GameSensorFrame) => void;
+export type GamePadEventHandler = (event: GamePadEvent) => void;
 export type BridgeStatusHandler = (status: BridgeConnectionStatus, error?: string) => void;

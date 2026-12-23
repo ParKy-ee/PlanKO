@@ -1,8 +1,10 @@
 {
   "mqtt": {
-    "host": "broker.emqx.io",
+    "host": "10.81.195.65",
     "port": 1883,
     "topic": "planko/imu",
+    "bioTopic": "planko/bio",
+    "padTopic": "planko/pad",
     "qos": 0
   },
   "bridge": {
@@ -12,7 +14,8 @@
   },
   "nodes": [1, 2, 3],
   "staleAfterSeconds": 2.5,
-  "accelUnit": "g",
+  "bioStaleAfterSeconds": 5.0,
+  "accelUnit": "m/s^2",
   "gyroUnit": "rad/s",
   "model": {
     "bundle": "pose_model_lumbar_flexion_extension_20261010/model_bundle.joblib",

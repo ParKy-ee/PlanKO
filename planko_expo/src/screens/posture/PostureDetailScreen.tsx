@@ -92,14 +92,14 @@ export const PostureDetailScreen: React.FC = () => {
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [16, 9],
         quality: 0.85,
       });
 
-      if (!result.cancelled && 'uri' in result) {
-        setCustomImages((prev) => (prev ? [...prev, { uri: result.uri }] : [{ uri: result.uri }]));
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        setCustomImages((prev) => (prev ? [...prev, { uri: result.assets[0].uri }] : [{ uri: result.assets[0].uri }]));
         Alert.alert('Success', 'Posture image uploaded successfully');
       }
     } catch (e) {
@@ -122,7 +122,7 @@ export const PostureDetailScreen: React.FC = () => {
       <Svg
         width={screenWidth}
         height={screenHeight}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       >
         <Defs>
           <SvgGradient id="detailScreenBgGrad" x1="0" y1="0" x2="0" y2="1">
@@ -371,7 +371,7 @@ export const PostureDetailScreen: React.FC = () => {
               <Svg
                 width={carouselWidth}
                 height={52}
-                style={StyleSheet.absoluteFillObject}
+                style={StyleSheet.absoluteFill}
               >
                 <Rect
                   x="0"

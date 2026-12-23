@@ -93,14 +93,14 @@ export const SettingsScreen: React.FC = () => {
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ['images'],
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
       });
 
-      if (!result.cancelled && 'uri' in result) {
-        updateUser({ avatarUrl: result.uri });
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        updateUser({ avatarUrl: result.assets[0].uri });
         Alert.alert('Success', 'Profile photo updated successfully.');
       }
     } catch (error) {
@@ -123,8 +123,8 @@ export const SettingsScreen: React.FC = () => {
         quality: 0.8,
       });
 
-      if (!result.cancelled && 'uri' in result) {
-        updateUser({ avatarUrl: result.uri });
+      if (!result.canceled && result.assets?.[0]?.uri) {
+        updateUser({ avatarUrl: result.assets[0].uri });
         Alert.alert('Success', 'Profile photo updated successfully.');
       }
     } catch (error) {
@@ -157,7 +157,7 @@ export const SettingsScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0084FF" />
+      <StatusBar barStyle="light-content" />
 
       {/* 1. Header */}
       <View style={styles.topHeader}>

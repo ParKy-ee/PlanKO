@@ -49,7 +49,7 @@ export const VipUpgradeBanner: React.FC<VipUpgradeBannerProps> = ({
             width={CARD_WIDTH}
             height={CARD_HEIGHT}
             viewBox={`0 0 ${CARD_WIDTH} ${CARD_HEIGHT}`}
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
           >
             <Defs>
               {/* Main Deep Royal Blue -> Periwinkle -> Soft Lavender Gradient */}
@@ -241,7 +241,7 @@ export const VipUpgradeBanner: React.FC<VipUpgradeBannerProps> = ({
             width={84}
             height={42}
             viewBox="0 0 84 42"
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
           >
             <Defs>
               <SvgGradient id="priceBadgeGrad" x1="0" y1="0" x2="1" y2="1">
@@ -272,7 +272,7 @@ export const VipUpgradeBanner: React.FC<VipUpgradeBannerProps> = ({
             width={52}
             height={27}
             viewBox="0 0 52 27"
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
           >
             <Defs>
               <SvgGradient id="vipTagGrad" x1="0" y1="0" x2="0" y2="1">
@@ -305,7 +305,7 @@ export const VipUpgradeBanner: React.FC<VipUpgradeBannerProps> = ({
               width={200}
               height={40}
               viewBox="0 0 200 40"
-              style={StyleSheet.absoluteFillObject}
+              style={StyleSheet.absoluteFill}
             >
               <Defs>
                 <SvgGradient id="ctaGoldGrad" x1="0" y1="0" x2="0" y2="1">
@@ -378,7 +378,7 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   bgClip: {
-    ...StyleSheet.absoluteFillObject,
+    position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
     borderRadius: 22,
     overflow: 'hidden',
     borderWidth: 1.5,

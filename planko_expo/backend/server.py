@@ -1,4 +1,4 @@
-"""Subscribe to planko/imu, run the local model, and stream results to the app."""
+"""Subscribe to planko/imu, planko/bio, and planko/pad, run the local model, and stream results to the app."""
 
 from __future__ import annotations
 
@@ -7,14 +7,15 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import uuid
 from pathlib import Path
-from typing import Any
 
 import paho.mqtt.client as mqtt
 from websockets.asyncio.server import ServerConnection, serve
 
 from .pipeline import ImuPipeline
+from .sample_protocol import parse_pad_payload
 
 ROOT = Path(__file__).resolve().parents[1]
 LOG = logging.getLogger("planko_model_bridge")
@@ -25,8 +26,15 @@ class ModelBridge:
         self.settings_path = settings_path.resolve()
         self.settings = json.loads(self.settings_path.read_text(encoding="utf-8"))
         self.pipeline = ImuPipeline(ROOT, self.settings)
+        mqtt_cfg = self.settings["mqtt"]
+        self.imu_topic = str(mqtt_cfg["topic"])
+        self.bio_topic = str(mqtt_cfg.get("bioTopic", "planko/bio"))
+        self.pad_topic = str(mqtt_cfg.get("padTopic", "planko/pad"))
+        self.subscribed_topics = tuple(
+            dict.fromkeys([self.imu_topic, self.bio_topic, self.pad_topic])
+        )
         self.loop: asyncio.AbstractEventLoop | None = None
-        self.payload_queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=128)
+        self.payload_queue: asyncio.Queue[tuple[str, bytes]] = asyncio.Queue(maxsize=128)
         self.stopping = threading.Event()
         self.mqtt_client = self._create_mqtt_client()
         self.websocket_clients: set[ServerConnection] = set()
@@ -47,14 +55,15 @@ class ModelBridge:
             self.pipeline.set_mqtt_status("disconnected", str(reason_code))
             LOG.error("MQTT connection was rejected: %s", reason_code)
             return
-        topic = self.settings["mqtt"]["topic"]
-        result, _ = client.subscribe(topic, qos=int(self.settings["mqtt"].get("qos", 0)))
-        if result != mqtt.MQTT_ERR_SUCCESS:
-            self.pipeline.set_mqtt_status("disconnected", "subscribe_failed")
-            LOG.error("MQTT subscribe failed for %s (code %s)", topic, result)
-            return
+        qos = int(self.settings["mqtt"].get("qos", 0))
+        for topic in self.subscribed_topics:
+            result, _ = client.subscribe(topic, qos=qos)
+            if result != mqtt.MQTT_ERR_SUCCESS:
+                self.pipeline.set_mqtt_status("disconnected", f"subscribe_failed:{topic}")
+                LOG.error("MQTT subscribe failed for %s (code %s)", topic, result)
+                return
         self.pipeline.set_mqtt_status("connected")
-        LOG.info("MQTT connected; subscribed only to %s", topic)
+        LOG.info("MQTT connected; subscribed to %s", ", ".join(self.subscribed_topics))
 
     def _on_mqtt_disconnect(self, client, userdata, disconnect_flags, reason_code, properties) -> None:
         if self.stopping.is_set():
@@ -64,16 +73,53 @@ class ModelBridge:
         LOG.warning("MQTT disconnected: %s", reason_code)
 
     def _on_mqtt_message(self, client, userdata, message) -> None:
-        if message.topic != self.settings["mqtt"]["topic"] or message.retain:
+        if message.topic not in self.subscribed_topics or message.retain:
             return
         if len(message.payload) > 256 * 1024:
             LOG.warning("Skipped an oversized MQTT payload (%s bytes)", len(message.payload))
             return
         loop = self.loop
         if loop is not None and loop.is_running():
-            loop.call_soon_threadsafe(self._enqueue_payload, bytes(message.payload))
+            if message.topic == self.pad_topic:
+                loop.call_soon_threadsafe(self._handle_pad_message, bytes(message.payload))
+            else:
+                loop.call_soon_threadsafe(
+                    self._enqueue_payload, message.topic, bytes(message.payload)
+                )
 
-    def _enqueue_payload(self, payload: bytes) -> None:
+    def _handle_pad_message(self, payload: bytes) -> None:
+        try:
+            parsed = parse_pad_payload(payload)
+        except ValueError as error:
+            LOG.warning("Skipped invalid %s payload: %s", self.pad_topic, error)
+            return
+        if parsed["value"] <= 0:
+            return
+        event_json = json.dumps(
+            {
+                "type": "pad_event",
+                "sensorId": parsed["sensorId"],
+                "value": parsed["value"],
+                "gatewayId": parsed["gatewayId"],
+                "receivedAt": int(time.time() * 1000),
+            },
+            separators=(",", ":"),
+        )
+        asyncio.create_task(self._broadcast_json(event_json))
+
+    async def _broadcast_json(self, payload: str) -> None:
+        if not self.websocket_clients:
+            return
+        clients = tuple(self.websocket_clients)
+        results = await asyncio.gather(
+            *(client.send(payload) for client in clients),
+            return_exceptions=True,
+        )
+        for client, result in zip(clients, results):
+            if isinstance(result, Exception):
+                self.websocket_clients.discard(client)
+
+    def _enqueue_payload(self, topic: str, payload: bytes) -> None:
         if self.payload_queue.full():
             dropped = 0
             while not self.payload_queue.empty():
@@ -86,17 +132,20 @@ class ModelBridge:
             self.pipeline.note_dropped_payloads(dropped)
             self.pipeline.reset_streams()
             LOG.warning("Inference fell behind; dropped %s queued samples and reset windows", dropped)
-        self.payload_queue.put_nowait(payload)
+        self.payload_queue.put_nowait((topic, payload))
 
     async def _consume_payloads(self) -> None:
         while True:
-            payload = await self.payload_queue.get()
+            topic, payload = await self.payload_queue.get()
             try:
-                await asyncio.to_thread(self.pipeline.process_payload, payload)
+                if topic == self.bio_topic:
+                    await asyncio.to_thread(self.pipeline.process_bio_payload, payload)
+                else:
+                    await asyncio.to_thread(self.pipeline.process_payload, payload)
             except ValueError as error:
-                LOG.warning("Skipped invalid planko/imu payload: %s", error)
+                LOG.warning("Skipped invalid %s payload: %s", topic, error)
             except Exception:
-                LOG.exception("Model inference failed for an IMU payload")
+                LOG.exception("Model inference failed for a %s payload", topic)
             finally:
                 self.payload_queue.task_done()
 
@@ -104,14 +153,7 @@ class ModelBridge:
         while True:
             if self.websocket_clients:
                 payload = json.dumps(self.pipeline.snapshot(), separators=(",", ":"))
-                clients = tuple(self.websocket_clients)
-                results = await asyncio.gather(
-                    *(client.send(payload) for client in clients),
-                    return_exceptions=True,
-                )
-                for client, result in zip(clients, results):
-                    if isinstance(result, Exception):
-                        self.websocket_clients.discard(client)
+                await self._broadcast_json(payload)
             await asyncio.sleep(0.2)
 
     async def _handle_websocket(self, connection: ServerConnection) -> None:
@@ -149,10 +191,12 @@ class ModelBridge:
                 max_size=64 * 1024,
             ):
                 LOG.info(
-                    "Game model bridge listening on ws://%s:%s%s",
+                    "Game model bridge listening on ws://%s:%s%s (MQTT %s:%s)",
                     bridge["host"],
                     bridge["port"],
                     bridge.get("path", "/ws"),
+                    mqtt_settings["host"],
+                    mqtt_settings["port"],
                 )
                 await asyncio.Future()
         finally:

@@ -97,7 +97,7 @@ export const HomeScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <StatusBar barStyle="light-content" backgroundColor="#0084FF" />
+      <StatusBar barStyle="light-content" />
 
       {/* 1. Header (Standard Blue Bar matching other screens) */}
       <View style={styles.topHeader}>
@@ -139,7 +139,7 @@ export const HomeScreen: React.FC = () => {
             width={CALORIE_CARD_WIDTH}
             height={168}
             viewBox={`0 0 ${CALORIE_CARD_WIDTH} 168`}
-            style={StyleSheet.absoluteFillObject}
+            style={StyleSheet.absoluteFill}
           >
             <Defs>
               <SvgGradient id="homeCalorieGrad" x1="0" y1="0" x2="1" y2="1">

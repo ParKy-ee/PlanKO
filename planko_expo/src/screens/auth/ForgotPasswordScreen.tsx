@@ -71,7 +71,7 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
       <Svg
         width={SCREEN_WIDTH}
         height={SCREEN_HEIGHT}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       >
         <Defs>
           <SvgGradient id="forgotScreenBgGrad" x1="0" y1="0" x2="0" y2="1">
@@ -320,7 +320,7 @@ export const ForgotPasswordScreen: React.FC<Props> = ({ navigation }) => {
                 <Svg
                   width={SCREEN_WIDTH - 76}
                   height={52}
-                  style={StyleSheet.absoluteFillObject}
+                  style={StyleSheet.absoluteFill}
                 >
                   <Defs>
                     <SvgGradient id="forgotBtnGrad" x1="0" y1="0" x2="1" y2="1">
